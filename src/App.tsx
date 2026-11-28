@@ -74,6 +74,7 @@ export function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [previewData, setPreviewData] = useState<{ url: string; filename: string; file?: File } | null>(null);
+  const [isExportingImage, setIsExportingImage] = useState(false);
   const [, setLoading] = useState(false);
 
   const isAdmin = currentUser?.role === 'admin';
@@ -167,13 +168,18 @@ export function App() {
       mod = 'bakery_bar';
     }
 
-    const result = await exportReportToImage('report-paper-container', filename, mod, inventoryDate);
-    if (result.success && result.blobUrl) {
-      setPreviewData({
-        url: result.blobUrl,
-        filename: result.filename,
-        file: result.file,
-      });
+    setIsExportingImage(true);
+    try {
+      const result = await exportReportToImage('report-paper-container', filename, mod, inventoryDate);
+      if (result.success && result.blobUrl) {
+        setPreviewData({
+          url: result.blobUrl,
+          filename: result.filename,
+          file: result.file,
+        });
+      }
+    } finally {
+      setIsExportingImage(false);
     }
   };
 
@@ -392,6 +398,7 @@ export function App() {
               canExport={currentUser.can_export_excel}
               canAdd={true}
               moduleTitle={moduleTitle}
+              isExportingImage={isExportingImage}
             />
           )}
 

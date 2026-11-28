@@ -27,6 +27,7 @@ interface DateFilterBarProps {
   canExport: boolean;
   canAdd: boolean;
   moduleTitle: string;
+  isExportingImage?: boolean;
 }
 
 export const DateFilterBar: React.FC<DateFilterBarProps> = ({
@@ -44,6 +45,7 @@ export const DateFilterBar: React.FC<DateFilterBarProps> = ({
   canExport,
   canAdd,
   moduleTitle,
+  isExportingImage = false,
 }) => {
   const today = getTodayDateString();
 
@@ -143,11 +145,21 @@ export const DateFilterBar: React.FC<DateFilterBarProps> = ({
           {canExport && (
             <button
               onClick={onExportImage}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#284935] text-[#FAF6F0] hover:bg-[#1e3828] transition shadow-sm cursor-pointer active:scale-95"
+              disabled={isExportingImage}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#284935] text-[#FAF6F0] hover:bg-[#1e3828] transition shadow-sm cursor-pointer active:scale-95 disabled:opacity-75"
               title="Tải ảnh toàn bộ bảng kiểm kê để gửi Zalo/báo cáo"
             >
-              <Camera className="w-3.5 h-3.5" />
-              <span>Tải Ảnh Báo Cáo</span>
+              {isExportingImage ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#E8D8C4]" />
+                  <span>Đang Tạo Ảnh...</span>
+                </>
+              ) : (
+                <>
+                  <Camera className="w-3.5 h-3.5 text-[#E8D8C4]" />
+                  <span>Tải Ảnh Báo Cáo</span>
+                </>
+              )}
             </button>
           )}
 
