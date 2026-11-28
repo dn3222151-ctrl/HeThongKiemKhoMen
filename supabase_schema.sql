@@ -192,10 +192,23 @@ ALTER TABLE bakery_bar ENABLE ROW LEVEL SECURITY;
 ALTER TABLE login_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE activity_logs ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Allow public full access system_users" ON system_users;
 CREATE POLICY "Allow public full access system_users" ON system_users FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow public full access warehouse_nvl" ON warehouse_nvl;
 CREATE POLICY "Allow public full access warehouse_nvl" ON warehouse_nvl FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow public full access bar_nvl" ON bar_nvl;
 CREATE POLICY "Allow public full access bar_nvl" ON bar_nvl FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow public full access bakery_storage" ON bakery_storage;
 CREATE POLICY "Allow public full access bakery_storage" ON bakery_storage FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow public full access bakery_bar" ON bakery_bar;
 CREATE POLICY "Allow public full access bakery_bar" ON bakery_bar FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow public full access login_logs" ON login_logs;
 CREATE POLICY "Allow public full access login_logs" ON login_logs FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow public full access activity_logs" ON activity_logs;
 CREATE POLICY "Allow public full access activity_logs" ON activity_logs FOR ALL USING (true) WITH CHECK (true);

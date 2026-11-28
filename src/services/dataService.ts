@@ -35,6 +35,24 @@ const STORAGE_KEYS = {
   LOGIN_LOGS: 'kiemkho_login_logs',
 };
 
+// Helper kiểm tra chuỗi có phải UUID hợp lệ của PostgreSQL không
+export const isValidUUID = (str?: string): boolean => {
+  if (!str) return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
+};
+
+// Helper sinh UUID v4 chuẩn
+export const generateUUID = (): string => {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+};
+
 const getFromLocal = <T>(key: string, defaultVal: T): T => {
   try {
     const val = localStorage.getItem(key);
@@ -105,8 +123,8 @@ export const login = async (username: string, password: string): Promise<{ succe
       const { data, error } = await supabase
         .from('system_users')
         .select('*')
-        .eq('username', username)
-        .eq('password_hash', password)
+        .eq('username', username.trim().toLowerCase())
+        .eq('password_hash', password.trim())
         .single();
       
       if (!error && data) {
@@ -119,14 +137,14 @@ export const login = async (username: string, password: string): Promise<{ succe
 
   if (!foundUser) {
     const users = getFromLocal<User[]>(STORAGE_KEYS.USERS, INITIAL_USERS);
-    foundUser = users.find(u => u.username === username && u.password_hash === password) || null;
+    foundUser = users.find(u => u.username.toLowerCase() === username.trim().toLowerCase() && u.password_hash === password.trim()) || null;
   }
 
   const logStatus = foundUser ? (foundUser.status === 'locked' ? 'failed' : 'success') : 'failed';
   const loginLog: LoginLog = {
-    id: `ll-${Date.now()}`,
-    user_id: foundUser?.id,
-    username,
+    id: generateUUID(),
+    user_id: isValidUUID(foundUser?.id) ? foundUser?.id : undefined,
+    username: username.trim().toLowerCase(),
     full_name: foundUser?.full_name || 'Khách không xác định',
     status: logStatus,
     device_info: `${navigator.userAgent.slice(0, 80)}`,
@@ -152,14 +170,20 @@ export const logout = async (): Promise<void> => {
 };
 
 // ==========================================
-// 2. USER MANAGEMENT (ADMIN)
+// 2. USER MANAGEMENT (CRUD VỚI SUPABASE & LOCALSTORAGE)
 // ==========================================
 export const getUsers = async (): Promise<User[]> => {
   const supabase = getSupabaseClient();
   if (supabase) {
     try {
-      const { data, error } = await supabase.from('system_users').select('*').order('created_at', { ascending: true });
-      if (!error && data && data.length > 0) return data as User[];
+      const { data, error } = await supabase
+        .from('system_users')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (!error && data && data.length > 0) {
+        saveToLocal(STORAGE_KEYS.USERS, data);
+        return data as User[];
+      }
     } catch (e) {
       console.warn('Supabase getUsers error:', e);
     }
@@ -168,29 +192,66 @@ export const getUsers = async (): Promise<User[]> => {
 };
 
 export const createUser = async (userData: Omit<User, 'id' | 'created_at'>): Promise<User> => {
-  const newUser: User = {
-    ...userData,
-    id: `u-${Date.now()}`,
-    created_at: new Date().toISOString(),
-  };
-
   const supabase = getSupabaseClient();
+  const normalizedUsername = userData.username.trim().toLowerCase();
+
   if (supabase) {
     try {
-      const { data, error } = await supabase.from('system_users').insert([newUser]).select().single();
-      if (!error && data) {
+      // KHÔNG truyền id tùy tiện dạng chuỗi để Supabase tự sinh UUID chuẩn (uuid_generate_v4())
+      const userPayload = {
+        username: normalizedUsername,
+        full_name: userData.full_name.trim(),
+        password_hash: userData.password_hash.trim(),
+        role: userData.role,
+        status: userData.status || 'active',
+        can_manage_warehouse: Boolean(userData.can_manage_warehouse),
+        can_manage_bar: Boolean(userData.can_manage_bar),
+        can_manage_bakery_storage: Boolean(userData.can_manage_bakery_storage),
+        can_manage_bakery_bar: Boolean(userData.can_manage_bakery_bar),
+        can_manage_users: Boolean(userData.can_manage_users),
+        can_export_excel: Boolean(userData.can_export_excel),
+        can_delete_records: Boolean(userData.can_delete_records),
+      };
+
+      const { data, error } = await supabase
+        .from('system_users')
+        .insert([userPayload])
+        .select()
+        .single();
+
+      if (error) {
+        console.error('Lỗi Supabase khi tạo tài khoản:', error);
+        alert(`Lỗi tạo tài khoản trên Supabase: ${error.message}`);
+        throw error;
+      }
+
+      if (data) {
+        const users = getFromLocal<User[]>(STORAGE_KEYS.USERS, INITIAL_USERS);
+        const updatedUsers = [...users.filter(u => u.username !== data.username), data as User];
+        saveToLocal(STORAGE_KEYS.USERS, updatedUsers);
+
         await logActivity({
           action: 'CREATE',
           target_module: 'user',
-          target_name: newUser.username,
-          details: `Tạo tài khoản: ${newUser.full_name} (${newUser.username})`,
+          target_name: data.username,
+          details: `Tạo tài khoản thành công trên Supabase: ${data.full_name} (@${data.username})`,
         });
+
         return data as User;
       }
-    } catch (e) {
-      console.warn('Supabase createUser error:', e);
+    } catch (e: any) {
+      console.error('Supabase createUser exception:', e);
+      throw e;
     }
   }
+
+  // Fallback cục bộ khi chưa kết nối Supabase
+  const newUser: User = {
+    ...userData,
+    username: normalizedUsername,
+    id: generateUUID(),
+    created_at: new Date().toISOString(),
+  };
 
   const users = getFromLocal<User[]>(STORAGE_KEYS.USERS, INITIAL_USERS);
   users.push(newUser);
@@ -200,7 +261,7 @@ export const createUser = async (userData: Omit<User, 'id' | 'created_at'>): Pro
     action: 'CREATE',
     target_module: 'user',
     target_name: newUser.username,
-    details: `Tạo tài khoản: ${newUser.full_name} (${newUser.username})`,
+    details: `Tạo tài khoản cục bộ: ${newUser.full_name} (@${newUser.username})`,
   });
 
   return newUser;
@@ -208,16 +269,36 @@ export const createUser = async (userData: Omit<User, 'id' | 'created_at'>): Pro
 
 export const updateUser = async (id: string, updates: Partial<User>): Promise<void> => {
   const supabase = getSupabaseClient();
+  const users = getFromLocal<User[]>(STORAGE_KEYS.USERS, INITIAL_USERS);
+  const target = users.find(u => u.id === id || (updates.username && u.username === updates.username));
+
   if (supabase) {
     try {
-      await supabase.from('system_users').update({ ...updates, updated_at: new Date().toISOString() }).eq('id', id);
+      const { id: _id, created_at: _c, ...cleanUpdates } = updates as any;
+      let query = supabase.from('system_users').update({
+        ...cleanUpdates,
+        updated_at: new Date().toISOString(),
+      });
+
+      if (isValidUUID(id)) {
+        query = query.eq('id', id);
+      } else if (target?.username) {
+        query = query.eq('username', target.username);
+      } else if (updates.username) {
+        query = query.eq('username', updates.username);
+      }
+
+      const { error } = await query;
+      if (error) {
+        console.error('Supabase updateUser error:', error);
+        alert(`Lỗi cập nhật trên Supabase: ${error.message}`);
+      }
     } catch (e) {
       console.warn('Supabase updateUser error:', e);
     }
   }
 
-  const users = getFromLocal<User[]>(STORAGE_KEYS.USERS, INITIAL_USERS);
-  const idx = users.findIndex(u => u.id === id);
+  const idx = users.findIndex(u => u.id === id || (target && u.username === target.username));
   if (idx !== -1) {
     users[idx] = { ...users[idx], ...updates, updated_at: new Date().toISOString() };
     saveToLocal(STORAGE_KEYS.USERS, users);
@@ -226,7 +307,7 @@ export const updateUser = async (id: string, updates: Partial<User>): Promise<vo
       action: 'UPDATE',
       target_module: 'user',
       target_name: users[idx].username,
-      details: `Cập nhật thông tin/quyền hạn tài khoản: ${users[idx].full_name}`,
+      details: `Cập nhật thông tin tài khoản: ${users[idx].full_name} (@${users[idx].username})`,
     });
   }
 };
@@ -238,7 +319,17 @@ export const deleteUser = async (id: string): Promise<void> => {
   const supabase = getSupabaseClient();
   if (supabase) {
     try {
-      await supabase.from('system_users').delete().eq('id', id);
+      let query = supabase.from('system_users').delete();
+      if (isValidUUID(id)) {
+        query = query.eq('id', id);
+      } else if (target?.username) {
+        query = query.eq('username', target.username);
+      }
+      const { error } = await query;
+      if (error) {
+        console.error('Supabase deleteUser error:', error);
+        alert(`Lỗi xóa tài khoản trên Supabase: ${error.message}`);
+      }
     } catch (e) {
       console.warn('Supabase deleteUser error:', e);
     }
@@ -251,19 +342,26 @@ export const deleteUser = async (id: string): Promise<void> => {
       action: 'DELETE',
       target_module: 'user',
       target_name: target.username,
-      details: `Xóa tài khoản: ${target.full_name} (${target.username})`,
+      details: `Xóa tài khoản: ${target.full_name} (@${target.username})`,
     });
   }
 };
 
 // ==========================================
-// 3. LOGS SERVICE
+// 3. LOGS SERVICE (ĐỒNG BỘ SUPABASE & LOCAL)
 // ==========================================
 export const addLoginLog = async (log: LoginLog): Promise<void> => {
   const supabase = getSupabaseClient();
   if (supabase) {
     try {
-      await supabase.from('login_logs').insert([log]);
+      const logPayload = {
+        user_id: isValidUUID(log.user_id) ? log.user_id : null,
+        username: log.username,
+        full_name: log.full_name,
+        status: log.status,
+        device_info: log.device_info || `${navigator.userAgent.slice(0, 100)}`,
+      };
+      await supabase.from('login_logs').insert([logPayload]);
     } catch (e) {
       console.warn('Supabase insert login_logs error:', e);
     }
@@ -278,7 +376,11 @@ export const getLoginLogs = async (): Promise<LoginLog[]> => {
   const supabase = getSupabaseClient();
   if (supabase) {
     try {
-      const { data, error } = await supabase.from('login_logs').select('*').order('created_at', { ascending: false }).limit(200);
+      const { data, error } = await supabase
+        .from('login_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
       if (!error && data) return data as LoginLog[];
     } catch (e) {
       console.warn('Supabase getLoginLogs error:', e);
@@ -296,7 +398,7 @@ export const logActivity = async (entry: {
 }): Promise<void> => {
   const currentUser = getCurrentUser();
   const log: ActivityLog = {
-    id: `al-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    id: generateUUID(),
     user_id: currentUser?.id,
     username: currentUser?.username || 'system',
     full_name: currentUser?.full_name || 'Hệ thống tự động',
@@ -311,7 +413,17 @@ export const logActivity = async (entry: {
   const supabase = getSupabaseClient();
   if (supabase) {
     try {
-      await supabase.from('activity_logs').insert([log]);
+      const logPayload = {
+        user_id: isValidUUID(currentUser?.id) ? currentUser?.id : null,
+        username: log.username,
+        full_name: log.full_name,
+        action: log.action,
+        target_module: log.target_module,
+        target_name: log.target_name,
+        inventory_date: log.inventory_date || null,
+        details: log.details,
+      };
+      await supabase.from('activity_logs').insert([logPayload]);
     } catch (e) {
       console.warn('Supabase insert activity_logs error:', e);
     }
@@ -326,7 +438,11 @@ export const getActivityLogs = async (): Promise<ActivityLog[]> => {
   const supabase = getSupabaseClient();
   if (supabase) {
     try {
-      const { data, error } = await supabase.from('activity_logs').select('*').order('created_at', { ascending: false }).limit(300);
+      const { data, error } = await supabase
+        .from('activity_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(300);
       if (!error && data) return data as ActivityLog[];
     } catch (e) {
       console.warn('Supabase getActivityLogs error:', e);
@@ -336,23 +452,43 @@ export const getActivityLogs = async (): Promise<ActivityLog[]> => {
 };
 
 // ===================================================================
-// 4. KHO TỔNG (warehouse_nvl) - LUÔN HIỂN THỊ ĐẦY ĐỦ VÀ TỰ ĐỘNG TỒN LIÊN TỤC
+// 4. KHO TỔNG (warehouse_nvl) - ĐỒNG BỘ TỨC THÌ LÊN SUPABASE
 // ===================================================================
 export const getWarehouseNVL = async (date: string): Promise<WarehouseNVLItem[]> => {
+  const supabase = getSupabaseClient();
+
+  // 1. Thử lấy từ Supabase trước
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('warehouse_nvl')
+        .select('*')
+        .eq('inventory_date', date)
+        .order('created_at', { ascending: true });
+
+      if (!error && data && data.length > 0) {
+        saveToLocal(STORAGE_KEYS.WAREHOUSE_NVL, data);
+        return data as WarehouseNVLItem[];
+      }
+    } catch (e) {
+      console.warn('Supabase getWarehouseNVL error:', e);
+    }
+  }
+
+  // 2. Nếu ngày này chưa có trên Supabase, khởi tạo từ ngày hôm trước hoặc danh mục mẫu
   const all = getFromLocal<WarehouseNVLItem[]>(STORAGE_KEYS.WAREHOUSE_NVL, []);
   let forDate = all.filter(item => item.inventory_date === date);
 
-  // Nếu ngày này chưa có dữ liệu, tự động kế thừa từ tồn cuối ngày hôm trước!
   if (forDate.length === 0) {
     const prevDate = getPreviousDateString(date);
     const prevItems = all.filter(item => item.inventory_date === prevDate);
 
-    const newItems: WarehouseNVLItem[] = MASTER_WAREHOUSE_NVL.map((m, idx) => {
+    const newItems: WarehouseNVLItem[] = MASTER_WAREHOUSE_NVL.map((m) => {
       const prev = prevItems.find(p => p.name === m.name);
       const opening = prev ? Number(prev.closing_stock) : Number(m.defaultOpening || 0);
 
       return {
-        id: `wnvl-${idx}-${date}`,
+        id: generateUUID(),
         inventory_date: date,
         category: m.category,
         name: m.name,
@@ -360,34 +496,43 @@ export const getWarehouseNVL = async (date: string): Promise<WarehouseNVLItem[]>
         opening_stock: opening,
         in_stock: 0,
         out_stock: 0,
+        damaged: 0,
         closing_stock: opening,
         notes: prev ? `Tồn đầu tự động từ ngày ${prevDate}` : '',
         updated_by_name: 'Hệ thống tự động',
       };
     });
 
+    // Tự động đẩy lên Supabase để lưu trữ
+    if (supabase) {
+      try {
+        const payloads = newItems.map(item => ({
+          inventory_date: item.inventory_date,
+          category: item.category,
+          name: item.name,
+          unit: item.unit,
+          opening_stock: Number(item.opening_stock) || 0,
+          in_stock: Number(item.in_stock) || 0,
+          out_stock: Number(item.out_stock) || 0,
+          damaged: Number(item.damaged) || 0,
+          notes: item.notes || '',
+          updated_by_name: item.updated_by_name,
+        }));
+        const { data: inserted, error } = await supabase
+          .from('warehouse_nvl')
+          .upsert(payloads, { onConflict: 'inventory_date,name' })
+          .select();
+        if (!error && inserted && inserted.length > 0) {
+          saveToLocal(STORAGE_KEYS.WAREHOUSE_NVL, inserted);
+          return inserted as WarehouseNVLItem[];
+        }
+      } catch (e) {
+        console.warn('Lỗi upsert warehouse_nvl vào Supabase:', e);
+      }
+    }
+
     saveToLocal(STORAGE_KEYS.WAREHOUSE_NVL, [...all, ...newItems]);
     return newItems;
-  }
-
-  // Đảm bảo không bị thiếu mặt hàng nào từ danh mục gốc
-  const missingMaster = MASTER_WAREHOUSE_NVL.filter(m => !forDate.some(f => f.name === m.name));
-  if (missingMaster.length > 0) {
-    const additional: WarehouseNVLItem[] = missingMaster.map((m, idx) => ({
-      id: `wnvl-add-${idx}-${date}`,
-      inventory_date: date,
-      category: m.category,
-      name: m.name,
-      unit: m.unit,
-      opening_stock: m.defaultOpening || 0,
-      in_stock: 0,
-      out_stock: 0,
-      closing_stock: m.defaultOpening || 0,
-      notes: '',
-      updated_by_name: 'Hệ thống',
-    }));
-    forDate = [...forDate, ...additional];
-    saveToLocal(STORAGE_KEYS.WAREHOUSE_NVL, [...all, ...additional]);
   }
 
   return forDate;
@@ -398,22 +543,57 @@ export const saveWarehouseNVLItem = async (
   id?: string
 ): Promise<WarehouseNVLItem> => {
   const currentUser = getCurrentUser();
-  const closing_stock = Number(itemData.opening_stock) + Number(itemData.in_stock) - Number(itemData.out_stock);
+  const closing_stock = Number(itemData.opening_stock) + Number(itemData.in_stock) - Number(itemData.out_stock) - Number(itemData.damaged || 0);
   const now = new Date().toISOString();
 
-  const item: WarehouseNVLItem = {
+  let item: WarehouseNVLItem = {
     ...itemData,
-    id: id || `wnvl-${Date.now()}`,
+    id: id || generateUUID(),
     closing_stock,
     updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
     updated_at: now,
     created_at: id ? undefined : now,
   };
 
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const payload: any = {
+        inventory_date: itemData.inventory_date,
+        category: itemData.category,
+        name: itemData.name,
+        unit: itemData.unit,
+        opening_stock: Number(itemData.opening_stock) || 0,
+        in_stock: Number(itemData.in_stock) || 0,
+        out_stock: Number(itemData.out_stock) || 0,
+        damaged: Number(itemData.damaged) || 0,
+        notes: itemData.notes || '',
+        updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
+        updated_at: now,
+      };
+      if (id && isValidUUID(id)) {
+        payload.id = id;
+      }
+      const { data, error } = await supabase
+        .from('warehouse_nvl')
+        .upsert(payload, { onConflict: 'inventory_date,name' })
+        .select()
+        .single();
+
+      if (!error && data) {
+        item = data as WarehouseNVLItem;
+      } else if (error) {
+        console.error('Supabase saveWarehouseNVLItem error:', error);
+      }
+    } catch (e) {
+      console.warn('Supabase saveWarehouseNVLItem error:', e);
+    }
+  }
+
   const all = getFromLocal<WarehouseNVLItem[]>(STORAGE_KEYS.WAREHOUSE_NVL, []);
   let updatedList: WarehouseNVLItem[];
   if (id) {
-    updatedList = all.map(i => i.id === id ? { ...i, ...item } : i);
+    updatedList = all.map(i => (i.id === id || (i.name === item.name && i.inventory_date === item.inventory_date)) ? { ...i, ...item } : i);
   } else {
     updatedList = [...all, item];
   }
@@ -433,6 +613,23 @@ export const saveWarehouseNVLItem = async (
 export const deleteWarehouseNVLItem = async (id: string): Promise<void> => {
   const all = getFromLocal<WarehouseNVLItem[]>(STORAGE_KEYS.WAREHOUSE_NVL, []);
   const target = all.find(i => i.id === id);
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      let query = supabase.from('warehouse_nvl').delete();
+      if (isValidUUID(id)) {
+        query = query.eq('id', id);
+      } else if (target) {
+        query = query.eq('inventory_date', target.inventory_date).eq('name', target.name);
+      }
+      const { error } = await query;
+      if (error) console.error('Supabase deleteWarehouseNVLItem error:', error);
+    } catch (e) {
+      console.warn('Supabase deleteWarehouseNVLItem error:', e);
+    }
+  }
+
   saveToLocal(STORAGE_KEYS.WAREHOUSE_NVL, all.filter(i => i.id !== id));
 
   if (target) {
@@ -447,9 +644,28 @@ export const deleteWarehouseNVLItem = async (id: string): Promise<void> => {
 };
 
 // ===================================================================
-// 5. KHO BAR (bar_nvl) - LUÔN HIỂN THỊ ĐẦY ĐỦ VÀ TỰ ĐỘNG TỒN LIÊN TỤC
+// 5. KHO BAR (bar_nvl) - ĐỒNG BỘ TỨC THÌ LÊN SUPABASE
 // ===================================================================
 export const getBarNVL = async (date: string): Promise<BarNVLItem[]> => {
+  const supabase = getSupabaseClient();
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('bar_nvl')
+        .select('*')
+        .eq('inventory_date', date)
+        .order('created_at', { ascending: true });
+
+      if (!error && data && data.length > 0) {
+        saveToLocal(STORAGE_KEYS.BAR_NVL, data);
+        return data as BarNVLItem[];
+      }
+    } catch (e) {
+      console.warn('Supabase getBarNVL error:', e);
+    }
+  }
+
   const all = getFromLocal<BarNVLItem[]>(STORAGE_KEYS.BAR_NVL, []);
   let forDate = all.filter(item => item.inventory_date === date);
 
@@ -457,12 +673,12 @@ export const getBarNVL = async (date: string): Promise<BarNVLItem[]> => {
     const prevDate = getPreviousDateString(date);
     const prevItems = all.filter(item => item.inventory_date === prevDate);
 
-    const newItems: BarNVLItem[] = MASTER_BAR_NVL.map((m, idx) => {
+    const newItems: BarNVLItem[] = MASTER_BAR_NVL.map((m) => {
       const prev = prevItems.find(p => p.name === m.name);
       const opening = prev ? Number(prev.closing_stock) : Number(m.defaultOpening || 0);
 
       return {
-        id: `bar-${idx}-${date}`,
+        id: generateUUID(),
         inventory_date: date,
         category: m.category,
         name: m.name,
@@ -470,33 +686,42 @@ export const getBarNVL = async (date: string): Promise<BarNVLItem[]> => {
         opening_stock: opening,
         in_stock: 0,
         out_stock: 0,
+        damaged: 0,
         closing_stock: opening,
         notes: prev ? `Tồn đầu tự động từ ngày ${prevDate}` : '',
         updated_by_name: 'Hệ thống tự động',
       };
     });
 
+    if (supabase) {
+      try {
+        const payloads = newItems.map(item => ({
+          inventory_date: item.inventory_date,
+          category: item.category,
+          name: item.name,
+          unit: item.unit,
+          opening_stock: Number(item.opening_stock) || 0,
+          in_stock: Number(item.in_stock) || 0,
+          out_stock: Number(item.out_stock) || 0,
+          damaged: Number(item.damaged) || 0,
+          notes: item.notes || '',
+          updated_by_name: item.updated_by_name,
+        }));
+        const { data: inserted, error } = await supabase
+          .from('bar_nvl')
+          .upsert(payloads, { onConflict: 'inventory_date,name' })
+          .select();
+        if (!error && inserted && inserted.length > 0) {
+          saveToLocal(STORAGE_KEYS.BAR_NVL, inserted);
+          return inserted as BarNVLItem[];
+        }
+      } catch (e) {
+        console.warn('Lỗi upsert bar_nvl vào Supabase:', e);
+      }
+    }
+
     saveToLocal(STORAGE_KEYS.BAR_NVL, [...all, ...newItems]);
     return newItems;
-  }
-
-  const missingMaster = MASTER_BAR_NVL.filter(m => !forDate.some(f => f.name === m.name));
-  if (missingMaster.length > 0) {
-    const additional: BarNVLItem[] = missingMaster.map((m, idx) => ({
-      id: `bar-add-${idx}-${date}`,
-      inventory_date: date,
-      category: m.category,
-      name: m.name,
-      unit: m.unit,
-      opening_stock: m.defaultOpening || 0,
-      in_stock: 0,
-      out_stock: 0,
-      closing_stock: m.defaultOpening || 0,
-      notes: '',
-      updated_by_name: 'Hệ thống',
-    }));
-    forDate = [...forDate, ...additional];
-    saveToLocal(STORAGE_KEYS.BAR_NVL, [...all, ...additional]);
   }
 
   return forDate;
@@ -507,22 +732,57 @@ export const saveBarNVLItem = async (
   id?: string
 ): Promise<BarNVLItem> => {
   const currentUser = getCurrentUser();
-  const closing_stock = Number(itemData.opening_stock) + Number(itemData.in_stock) - Number(itemData.out_stock);
+  const closing_stock = Number(itemData.opening_stock) + Number(itemData.in_stock) - Number(itemData.out_stock) - Number(itemData.damaged || 0);
   const now = new Date().toISOString();
 
-  const item: BarNVLItem = {
+  let item: BarNVLItem = {
     ...itemData,
-    id: id || `bar-${Date.now()}`,
+    id: id || generateUUID(),
     closing_stock,
     updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
     updated_at: now,
     created_at: id ? undefined : now,
   };
 
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const payload: any = {
+        inventory_date: itemData.inventory_date,
+        category: itemData.category,
+        name: itemData.name,
+        unit: itemData.unit,
+        opening_stock: Number(itemData.opening_stock) || 0,
+        in_stock: Number(itemData.in_stock) || 0,
+        out_stock: Number(itemData.out_stock) || 0,
+        damaged: Number(itemData.damaged) || 0,
+        notes: itemData.notes || '',
+        updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
+        updated_at: now,
+      };
+      if (id && isValidUUID(id)) {
+        payload.id = id;
+      }
+      const { data, error } = await supabase
+        .from('bar_nvl')
+        .upsert(payload, { onConflict: 'inventory_date,name' })
+        .select()
+        .single();
+
+      if (!error && data) {
+        item = data as BarNVLItem;
+      } else if (error) {
+        console.error('Supabase saveBarNVLItem error:', error);
+      }
+    } catch (e) {
+      console.warn('Supabase saveBarNVLItem error:', e);
+    }
+  }
+
   const all = getFromLocal<BarNVLItem[]>(STORAGE_KEYS.BAR_NVL, []);
   let updatedList: BarNVLItem[];
   if (id) {
-    updatedList = all.map(i => i.id === id ? { ...i, ...item } : i);
+    updatedList = all.map(i => (i.id === id || (i.name === item.name && i.inventory_date === item.inventory_date)) ? { ...i, ...item } : i);
   } else {
     updatedList = [...all, item];
   }
@@ -542,6 +802,23 @@ export const saveBarNVLItem = async (
 export const deleteBarNVLItem = async (id: string): Promise<void> => {
   const all = getFromLocal<BarNVLItem[]>(STORAGE_KEYS.BAR_NVL, []);
   const target = all.find(i => i.id === id);
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      let query = supabase.from('bar_nvl').delete();
+      if (isValidUUID(id)) {
+        query = query.eq('id', id);
+      } else if (target) {
+        query = query.eq('inventory_date', target.inventory_date).eq('name', target.name);
+      }
+      const { error } = await query;
+      if (error) console.error('Supabase deleteBarNVLItem error:', error);
+    } catch (e) {
+      console.warn('Supabase deleteBarNVLItem error:', e);
+    }
+  }
+
   saveToLocal(STORAGE_KEYS.BAR_NVL, all.filter(i => i.id !== id));
 
   if (target) {
@@ -556,9 +833,28 @@ export const deleteBarNVLItem = async (id: string): Promise<void> => {
 };
 
 // ===================================================================
-// 6. KHO BÁNH (bakery_storage) - LUÔN HIỂN THỊ ĐẦY ĐỦ VÀ TỰ ĐỘNG TỒN LIÊN TỤC
+// 6. KHO BÁNH (bakery_storage) - ĐỒNG BỘ TỨC THÌ LÊN SUPABASE
 // ===================================================================
 export const getBakeryStorage = async (date: string): Promise<BakeryStorageItem[]> => {
+  const supabase = getSupabaseClient();
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('bakery_storage')
+        .select('*')
+        .eq('inventory_date', date)
+        .order('created_at', { ascending: true });
+
+      if (!error && data && data.length > 0) {
+        saveToLocal(STORAGE_KEYS.BAKERY_STORAGE, data);
+        return data as BakeryStorageItem[];
+      }
+    } catch (e) {
+      console.warn('Supabase getBakeryStorage error:', e);
+    }
+  }
+
   const all = getFromLocal<BakeryStorageItem[]>(STORAGE_KEYS.BAKERY_STORAGE, []);
   let forDate = all.filter(item => item.inventory_date === date);
 
@@ -566,12 +862,12 @@ export const getBakeryStorage = async (date: string): Promise<BakeryStorageItem[
     const prevDate = getPreviousDateString(date);
     const prevItems = all.filter(item => item.inventory_date === prevDate);
 
-    const newItems: BakeryStorageItem[] = MASTER_BAKERY_STORAGE.map((m, idx) => {
+    const newItems: BakeryStorageItem[] = MASTER_BAKERY_STORAGE.map((m) => {
       const prev = prevItems.find(p => p.name === m.name);
       const opening = prev ? Number(prev.closing_stock) : Number(m.defaultOpening || 0);
 
       return {
-        id: `bks-${idx}-${date}`,
+        id: generateUUID(),
         inventory_date: date,
         category: m.category,
         name: m.name,
@@ -582,36 +878,45 @@ export const getBakeryStorage = async (date: string): Promise<BakeryStorageItem[
         out_cooler_l1_time: '',
         out_cooler_l2: 0,
         out_cooler_l2_time: '',
+        damaged: 0,
         closing_stock: opening,
         notes: prev ? `Tồn đầu tự động từ ngày ${prevDate}` : '',
         updated_by_name: 'Hệ thống tự động',
       };
     });
 
+    if (supabase) {
+      try {
+        const payloads = newItems.map(item => ({
+          inventory_date: item.inventory_date,
+          category: item.category,
+          name: item.name,
+          unit: item.unit,
+          opening_stock: Number(item.opening_stock) || 0,
+          in_stock: Number(item.in_stock) || 0,
+          out_cooler_l1: Number(item.out_cooler_l1) || 0,
+          out_cooler_l1_time: item.out_cooler_l1_time || '',
+          out_cooler_l2: Number(item.out_cooler_l2) || 0,
+          out_cooler_l2_time: item.out_cooler_l2_time || '',
+          damaged: Number(item.damaged) || 0,
+          notes: item.notes || '',
+          updated_by_name: item.updated_by_name,
+        }));
+        const { data: inserted, error } = await supabase
+          .from('bakery_storage')
+          .upsert(payloads, { onConflict: 'inventory_date,name' })
+          .select();
+        if (!error && inserted && inserted.length > 0) {
+          saveToLocal(STORAGE_KEYS.BAKERY_STORAGE, inserted);
+          return inserted as BakeryStorageItem[];
+        }
+      } catch (e) {
+        console.warn('Lỗi upsert bakery_storage vào Supabase:', e);
+      }
+    }
+
     saveToLocal(STORAGE_KEYS.BAKERY_STORAGE, [...all, ...newItems]);
     return newItems;
-  }
-
-  const missingMaster = MASTER_BAKERY_STORAGE.filter(m => !forDate.some(f => f.name === m.name));
-  if (missingMaster.length > 0) {
-    const additional: BakeryStorageItem[] = missingMaster.map((m, idx) => ({
-      id: `bks-add-${idx}-${date}`,
-      inventory_date: date,
-      category: m.category,
-      name: m.name,
-      unit: m.unit,
-      opening_stock: m.defaultOpening || 0,
-      in_stock: 0,
-      out_cooler_l1: 0,
-      out_cooler_l1_time: '',
-      out_cooler_l2: 0,
-      out_cooler_l2_time: '',
-      closing_stock: m.defaultOpening || 0,
-      notes: '',
-      updated_by_name: 'Hệ thống',
-    }));
-    forDate = [...forDate, ...additional];
-    saveToLocal(STORAGE_KEYS.BAKERY_STORAGE, [...all, ...additional]);
   }
 
   return forDate;
@@ -626,22 +931,61 @@ export const saveBakeryStorageItem = async (
     Number(itemData.opening_stock) + 
     Number(itemData.in_stock) - 
     Number(itemData.out_cooler_l1) - 
-    Number(itemData.out_cooler_l2);
+    Number(itemData.out_cooler_l2) - 
+    Number(itemData.damaged || 0);
   const now = new Date().toISOString();
 
-  const item: BakeryStorageItem = {
+  let item: BakeryStorageItem = {
     ...itemData,
-    id: id || `bks-${Date.now()}`,
+    id: id || generateUUID(),
     closing_stock,
     updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
     updated_at: now,
     created_at: id ? undefined : now,
   };
 
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const payload: any = {
+        inventory_date: itemData.inventory_date,
+        category: itemData.category || 'Bánh',
+        name: itemData.name,
+        unit: itemData.unit,
+        opening_stock: Number(itemData.opening_stock) || 0,
+        in_stock: Number(itemData.in_stock) || 0,
+        out_cooler_l1: Number(itemData.out_cooler_l1) || 0,
+        out_cooler_l1_time: itemData.out_cooler_l1_time || '',
+        out_cooler_l2: Number(itemData.out_cooler_l2) || 0,
+        out_cooler_l2_time: itemData.out_cooler_l2_time || '',
+        damaged: Number(itemData.damaged) || 0,
+        notes: itemData.notes || '',
+        updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
+        updated_at: now,
+      };
+      if (id && isValidUUID(id)) {
+        payload.id = id;
+      }
+      const { data, error } = await supabase
+        .from('bakery_storage')
+        .upsert(payload, { onConflict: 'inventory_date,name' })
+        .select()
+        .single();
+
+      if (!error && data) {
+        item = data as BakeryStorageItem;
+      } else if (error) {
+        console.error('Supabase saveBakeryStorageItem error:', error);
+      }
+    } catch (e) {
+      console.warn('Supabase saveBakeryStorageItem error:', e);
+    }
+  }
+
   const all = getFromLocal<BakeryStorageItem[]>(STORAGE_KEYS.BAKERY_STORAGE, []);
   let updatedList: BakeryStorageItem[];
   if (id) {
-    updatedList = all.map(i => i.id === id ? { ...i, ...item } : i);
+    updatedList = all.map(i => (i.id === id || (i.name === item.name && i.inventory_date === item.inventory_date)) ? { ...i, ...item } : i);
   } else {
     updatedList = [...all, item];
   }
@@ -652,7 +996,7 @@ export const saveBakeryStorageItem = async (
     target_module: 'bakery_storage',
     target_name: item.name,
     inventory_date: item.inventory_date,
-    details: `Kho Bánh [${item.name}]: Tồn đầu ${item.opening_stock}, Nhập ${item.in_stock}, Xuất L1 ${item.out_cooler_l1} (${item.out_cooler_l1_time || 'N/A'}), Xuất L2 ${item.out_cooler_l2} (${item.out_cooler_l2_time || 'N/A'}) -> Tồn cuối ${closing_stock}`,
+    details: `Kho Bánh [${item.name}]: Tồn đầu ${item.opening_stock}, Nhập ${item.in_stock}, Xuất L1 ${item.out_cooler_l1}, Xuất L2 ${item.out_cooler_l2} -> Tồn cuối ${closing_stock}`,
   });
 
   return item;
@@ -661,6 +1005,23 @@ export const saveBakeryStorageItem = async (
 export const deleteBakeryStorageItem = async (id: string): Promise<void> => {
   const all = getFromLocal<BakeryStorageItem[]>(STORAGE_KEYS.BAKERY_STORAGE, []);
   const target = all.find(i => i.id === id);
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      let query = supabase.from('bakery_storage').delete();
+      if (isValidUUID(id)) {
+        query = query.eq('id', id);
+      } else if (target) {
+        query = query.eq('inventory_date', target.inventory_date).eq('name', target.name);
+      }
+      const { error } = await query;
+      if (error) console.error('Supabase deleteBakeryStorageItem error:', error);
+    } catch (e) {
+      console.warn('Supabase deleteBakeryStorageItem error:', e);
+    }
+  }
+
   saveToLocal(STORAGE_KEYS.BAKERY_STORAGE, all.filter(i => i.id !== id));
 
   if (target) {
@@ -669,15 +1030,34 @@ export const deleteBakeryStorageItem = async (id: string): Promise<void> => {
       target_module: 'bakery_storage',
       target_name: target.name,
       inventory_date: target.inventory_date,
-      details: `Xóa bánh: ${target.name}`,
+      details: `Xóa bánh kho trữ: ${target.name}`,
     });
   }
 };
 
 // ===================================================================
-// 7. BAR BÁNH (bakery_bar) - LUÔN HIỂN THỊ ĐẦY ĐỦ VÀ TỰ ĐỘNG TỒN LIÊN TỤC
+// 7. BAR BÁNH (bakery_bar) - ĐỒNG BỘ TỨC THÌ LÊN SUPABASE
 // ===================================================================
 export const getBakeryBar = async (date: string): Promise<BakeryBarItem[]> => {
+  const supabase = getSupabaseClient();
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('bakery_bar')
+        .select('*')
+        .eq('inventory_date', date)
+        .order('created_at', { ascending: true });
+
+      if (!error && data && data.length > 0) {
+        saveToLocal(STORAGE_KEYS.BAKERY_BAR, data);
+        return data as BakeryBarItem[];
+      }
+    } catch (e) {
+      console.warn('Supabase getBakeryBar error:', e);
+    }
+  }
+
   const all = getFromLocal<BakeryBarItem[]>(STORAGE_KEYS.BAKERY_BAR, []);
   let forDate = all.filter(item => item.inventory_date === date);
 
@@ -685,12 +1065,12 @@ export const getBakeryBar = async (date: string): Promise<BakeryBarItem[]> => {
     const prevDate = getPreviousDateString(date);
     const prevItems = all.filter(item => item.inventory_date === prevDate);
 
-    const newItems: BakeryBarItem[] = MASTER_BAKERY_BAR.map((m, idx) => {
+    const newItems: BakeryBarItem[] = MASTER_BAKERY_BAR.map((m) => {
       const prev = prevItems.find(p => p.name === m.name);
       const opening = prev ? Number(prev.closing_stock) : Number(m.defaultOpening || 0);
 
       return {
-        id: `bkb-${idx}-${date}`,
+        id: generateUUID(),
         inventory_date: date,
         category: m.category,
         name: m.name,
@@ -699,34 +1079,43 @@ export const getBakeryBar = async (date: string): Promise<BakeryBarItem[]> => {
         in_stock: 0,
         sales_morning: 0,
         sales_afternoon: 0,
+        damaged: 0,
         closing_stock: opening,
         notes: prev ? `Tồn đầu tự động từ ngày ${prevDate}` : '',
         updated_by_name: 'Hệ thống tự động',
       };
     });
 
+    if (supabase) {
+      try {
+        const payloads = newItems.map(item => ({
+          inventory_date: item.inventory_date,
+          category: item.category,
+          name: item.name,
+          unit: item.unit,
+          opening_stock: Number(item.opening_stock) || 0,
+          in_stock: Number(item.in_stock) || 0,
+          sales_morning: Number(item.sales_morning) || 0,
+          sales_afternoon: Number(item.sales_afternoon) || 0,
+          damaged: Number(item.damaged) || 0,
+          notes: item.notes || '',
+          updated_by_name: item.updated_by_name,
+        }));
+        const { data: inserted, error } = await supabase
+          .from('bakery_bar')
+          .upsert(payloads, { onConflict: 'inventory_date,name' })
+          .select();
+        if (!error && inserted && inserted.length > 0) {
+          saveToLocal(STORAGE_KEYS.BAKERY_BAR, inserted);
+          return inserted as BakeryBarItem[];
+        }
+      } catch (e) {
+        console.warn('Lỗi upsert bakery_bar vào Supabase:', e);
+      }
+    }
+
     saveToLocal(STORAGE_KEYS.BAKERY_BAR, [...all, ...newItems]);
     return newItems;
-  }
-
-  const missingMaster = MASTER_BAKERY_BAR.filter(m => !forDate.some(f => f.name === m.name));
-  if (missingMaster.length > 0) {
-    const additional: BakeryBarItem[] = missingMaster.map((m, idx) => ({
-      id: `bkb-add-${idx}-${date}`,
-      inventory_date: date,
-      category: m.category,
-      name: m.name,
-      unit: m.unit,
-      opening_stock: m.defaultOpening || 0,
-      in_stock: 0,
-      sales_morning: 0,
-      sales_afternoon: 0,
-      closing_stock: m.defaultOpening || 0,
-      notes: '',
-      updated_by_name: 'Hệ thống',
-    }));
-    forDate = [...forDate, ...additional];
-    saveToLocal(STORAGE_KEYS.BAKERY_BAR, [...all, ...additional]);
   }
 
   return forDate;
@@ -741,22 +1130,59 @@ export const saveBakeryBarItem = async (
     Number(itemData.opening_stock) + 
     Number(itemData.in_stock) - 
     Number(itemData.sales_morning) - 
-    Number(itemData.sales_afternoon);
+    Number(itemData.sales_afternoon) - 
+    Number(itemData.damaged || 0);
   const now = new Date().toISOString();
 
-  const item: BakeryBarItem = {
+  let item: BakeryBarItem = {
     ...itemData,
-    id: id || `bkb-${Date.now()}`,
+    id: id || generateUUID(),
     closing_stock,
     updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
     updated_at: now,
     created_at: id ? undefined : now,
   };
 
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const payload: any = {
+        inventory_date: itemData.inventory_date,
+        category: itemData.category || 'Bánh',
+        name: itemData.name,
+        unit: itemData.unit,
+        opening_stock: Number(itemData.opening_stock) || 0,
+        in_stock: Number(itemData.in_stock) || 0,
+        sales_morning: Number(itemData.sales_morning) || 0,
+        sales_afternoon: Number(itemData.sales_afternoon) || 0,
+        damaged: Number(itemData.damaged) || 0,
+        notes: itemData.notes || '',
+        updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
+        updated_at: now,
+      };
+      if (id && isValidUUID(id)) {
+        payload.id = id;
+      }
+      const { data, error } = await supabase
+        .from('bakery_bar')
+        .upsert(payload, { onConflict: 'inventory_date,name' })
+        .select()
+        .single();
+
+      if (!error && data) {
+        item = data as BakeryBarItem;
+      } else if (error) {
+        console.error('Supabase saveBakeryBarItem error:', error);
+      }
+    } catch (e) {
+      console.warn('Supabase saveBakeryBarItem error:', e);
+    }
+  }
+
   const all = getFromLocal<BakeryBarItem[]>(STORAGE_KEYS.BAKERY_BAR, []);
   let updatedList: BakeryBarItem[];
   if (id) {
-    updatedList = all.map(i => i.id === id ? { ...i, ...item } : i);
+    updatedList = all.map(i => (i.id === id || (i.name === item.name && i.inventory_date === item.inventory_date)) ? { ...i, ...item } : i);
   } else {
     updatedList = [...all, item];
   }
@@ -776,6 +1202,23 @@ export const saveBakeryBarItem = async (
 export const deleteBakeryBarItem = async (id: string): Promise<void> => {
   const all = getFromLocal<BakeryBarItem[]>(STORAGE_KEYS.BAKERY_BAR, []);
   const target = all.find(i => i.id === id);
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      let query = supabase.from('bakery_bar').delete();
+      if (isValidUUID(id)) {
+        query = query.eq('id', id);
+      } else if (target) {
+        query = query.eq('inventory_date', target.inventory_date).eq('name', target.name);
+      }
+      const { error } = await query;
+      if (error) console.error('Supabase deleteBakeryBarItem error:', error);
+    } catch (e) {
+      console.warn('Supabase deleteBakeryBarItem error:', e);
+    }
+  }
+
   saveToLocal(STORAGE_KEYS.BAKERY_BAR, all.filter(i => i.id !== id));
 
   if (target) {
