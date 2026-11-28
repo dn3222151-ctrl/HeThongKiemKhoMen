@@ -85,7 +85,7 @@ initializeLocalStorageData();
 // 1. AUTH & USER
 // ==========================================
 export const getCurrentUser = (): User | null => {
-  return getFromLocal<User | null>(STORAGE_KEYS.CURRENT_USER, INITIAL_USERS[0]);
+  return getFromLocal<User | null>(STORAGE_KEYS.CURRENT_USER, null);
 };
 
 export const setCurrentUser = (user: User | null): void => {

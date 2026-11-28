@@ -148,10 +148,11 @@ npm run build
 - **Công thức:** `Tồn Cuối = Tồn Đầu + Nhập (từ tủ mát) - Bán Ca Sáng - Bán Ca Chiều - Hư Hỏng`
 
 ### 5. Tính Năng Báo Cáo Zalo (Tải Ảnh) & Xuất Excel
-- **Tải Ảnh Báo Cáo:** Nhấp vào nút **"Tải Ảnh Báo Cáo"** (màu xanh rừng thương hiệu), hệ thống sẽ chụp toàn bộ bảng kiểm kê với độ phân giải cao (2x retina) và tự động đóng dấu **Giờ xuất thực tế (ví dụ: `19:05`)** để nhân viên gửi thẳng vào nhóm Zalo/Telegram báo cáo chốt ca.
+- **Tải Ảnh Báo Cáo (Tối ưu 100% cho iPhone & Android):** Nhấp vào nút **"Tải Ảnh Báo Cáo"** (màu xanh rừng thương hiệu). Hệ thống tự động căn chỉnh toàn bộ độ rộng các cột và đóng dấu **Giờ xuất thực tế (ví dụ: `19:05`)**:
+  - *Trên iPhone / iPad:* Tự động kích hoạt bảng chia sẻ iOS (Share Sheet) để nhân viên bấm gửi ngay vào nhóm **Zalo / Telegram** hoặc chọn **"Lưu hình ảnh"** vào thư viện Photos; kèm theo popup xem trước ảnh sắc nét cho phép **nhấn giữ vào ảnh 1 giây để lưu**.
+  - *Trên máy tính / Android:* Tự động tải file ảnh PNG chất lượng cao về máy.
 - **Xuất Excel:** Xuất file `.xlsx` định dạng chuẩn có đầy đủ thông tin ngày, giờ xuất và tổng cộng số lượng.
 
 ---
 
 *Hệ thống được tối ưu hóa giao diện chống nhảy zoom trên Safari iPhone và Google Chrome Android.*
-"# HeThongKiemKhoMen" 

@@ -52,6 +52,7 @@ import { BakeryBarView } from './components/BakeryBarView';
 import { UserManagerView } from './components/UserManagerView';
 import { ActivityLogsView, LoginLogsView } from './components/ActivityLogsView';
 import { LoginScreen } from './components/LoginScreen';
+import { ImagePreviewModal } from './components/ImagePreviewModal';
 
 export function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(() => getCurrentUser());
@@ -72,6 +73,7 @@ export function App() {
   // UI state
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [previewData, setPreviewData] = useState<{ url: string; filename: string; file?: File } | null>(null);
   const [, setLoading] = useState(false);
 
   const isAdmin = currentUser?.role === 'admin';
@@ -165,7 +167,14 @@ export function App() {
       mod = 'bakery_bar';
     }
 
-    await exportReportToImage('report-paper-container', filename, mod, inventoryDate);
+    const result = await exportReportToImage('report-paper-container', filename, mod, inventoryDate);
+    if (result.success && result.blobUrl) {
+      setPreviewData({
+        url: result.blobUrl,
+        filename: result.filename,
+        file: result.file,
+      });
+    }
   };
 
   // Xuất Excel dự phòng
@@ -459,6 +468,17 @@ export function App() {
           )}
         </main>
       </div>
+
+      {/* Modal Xem & Lưu ảnh dành cho iPhone / Desktop */}
+      {previewData && (
+        <ImagePreviewModal
+          isOpen={Boolean(previewData)}
+          onClose={() => setPreviewData(null)}
+          imageUrl={previewData.url}
+          filename={previewData.filename}
+          file={previewData.file}
+        />
+      )}
     </div>
   );
 }
