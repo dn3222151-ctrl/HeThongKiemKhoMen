@@ -46,7 +46,7 @@ export const generateUUID = (): string => {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
     return crypto.randomUUID();
   }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
     const r = (Math.random() * 16) | 0;
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
     return v.toString(16);
@@ -126,7 +126,7 @@ export const login = async (username: string, password: string): Promise<{ succe
         .eq('username', username.trim().toLowerCase())
         .eq('password_hash', password.trim())
         .single();
-      
+
       if (!error && data) {
         foundUser = data as User;
       }
@@ -780,15 +780,21 @@ export const getBarNVL = async (date: string): Promise<BarNVLItem[]> => {
   return forDate;
 };
 
+
 export const saveBarNVLItem = async (
-  itemData: Omit<BarNVLItem, 'id' | 'created_at' | 'updated_at'>,
+  itemData: Omit<BarNVLItem, 'id' | 'closing_stock' | 'created_at' | 'updated_at'>,  // ← THÊM 'closing_stock'
   id?: string
 ): Promise<BarNVLItem> => {
   const currentUser = getCurrentUser();
   const now = new Date().toISOString();
 
-  // closing_stock là nhập liệu thủ công từ ngoài vào
-  const closing_stock = Number(itemData.closing_stock) || 0;
+  // Tự tính closing_stock (giống warehouse_nvl, bakery_storage, bakery_bar)
+  const closing_stock =
+    Number(itemData.opening_stock) +
+    Number(itemData.in_stock) -
+    Number(itemData.out_stock) -
+    Number(itemData.transfer_out || 0) -
+    Number(itemData.damaged || 0);
 
   let item: BarNVLItem = {
     ...itemData,
@@ -1014,11 +1020,11 @@ export const saveBakeryStorageItem = async (
   id?: string
 ): Promise<BakeryStorageItem> => {
   const currentUser = getCurrentUser();
-  const closing_stock = 
-    Number(itemData.opening_stock) + 
-    Number(itemData.in_stock) - 
-    Number(itemData.out_cooler_l1) - 
-    Number(itemData.out_cooler_l2) - 
+  const closing_stock =
+    Number(itemData.opening_stock) +
+    Number(itemData.in_stock) -
+    Number(itemData.out_cooler_l1) -
+    Number(itemData.out_cooler_l2) -
     Number(itemData.damaged || 0);
   const now = new Date().toISOString();
 
@@ -1240,11 +1246,11 @@ export const saveBakeryBarItem = async (
   id?: string
 ): Promise<BakeryBarItem> => {
   const currentUser = getCurrentUser();
-  const closing_stock = 
-    Number(itemData.opening_stock) + 
-    Number(itemData.in_stock) - 
-    Number(itemData.sales_morning) - 
-    Number(itemData.sales_afternoon) - 
+  const closing_stock =
+    Number(itemData.opening_stock) +
+    Number(itemData.in_stock) -
+    Number(itemData.sales_morning) -
+    Number(itemData.sales_afternoon) -
     Number(itemData.damaged || 0);
   const now = new Date().toISOString();
 

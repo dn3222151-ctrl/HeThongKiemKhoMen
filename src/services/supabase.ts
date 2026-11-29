@@ -83,7 +83,7 @@ export const testSupabaseConnection = async (
 
     // Test a simple query to system_users or check health
     const { error } = await testClient.from('system_users').select('count', { count: 'exact', head: true });
-    
+
     if (error) {
       return { success: false, message: `Lỗi kết nối Supabase: ${error.message}` };
     }
