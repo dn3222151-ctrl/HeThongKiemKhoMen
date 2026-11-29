@@ -54,8 +54,9 @@ CREATE TABLE IF NOT EXISTS bar_nvl (
     opening_stock NUMERIC(12, 2) NOT NULL DEFAULT 0,
     in_stock NUMERIC(12, 2) NOT NULL DEFAULT 0,
     out_stock NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    transfer_out NUMERIC(12, 2) NOT NULL DEFAULT 0,  -- Điều chuyển
     damaged NUMERIC(12, 2) NOT NULL DEFAULT 0,
-    closing_stock NUMERIC(12, 2) GENERATED ALWAYS AS (opening_stock + in_stock - out_stock - damaged) STORED,
+    closing_stock NUMERIC(12, 2) NOT NULL DEFAULT 0,  -- Nhập liệu thủ công (không còn GENERATED)
     notes TEXT,
     updated_by_name VARCHAR(100),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

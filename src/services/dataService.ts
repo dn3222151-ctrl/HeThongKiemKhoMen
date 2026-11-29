@@ -708,6 +708,7 @@ export const getBarNVL = async (date: string): Promise<BarNVLItem[]> => {
           opening_stock: opening,
           in_stock: 0,
           out_stock: 0,
+          transfer_out: 0,
           damaged: 0,
           closing_stock: opening,
           notes: prev ? `Tồn đầu tự động từ ngày ${prevDate}` : '',
@@ -723,7 +724,9 @@ export const getBarNVL = async (date: string): Promise<BarNVLItem[]> => {
         opening_stock: Number(item.opening_stock) || 0,
         in_stock: Number(item.in_stock) || 0,
         out_stock: Number(item.out_stock) || 0,
+        transfer_out: Number(item.transfer_out) || 0,
         damaged: Number(item.damaged) || 0,
+        closing_stock: Number(item.closing_stock) || 0,
         notes: item.notes || '',
         updated_by_name: item.updated_by_name,
       }));
@@ -762,6 +765,7 @@ export const getBarNVL = async (date: string): Promise<BarNVLItem[]> => {
         opening_stock: opening,
         in_stock: 0,
         out_stock: 0,
+        transfer_out: 0,
         damaged: 0,
         closing_stock: opening,
         notes: prev ? `Tồn đầu tự động từ ngày ${prevDate}` : '',
@@ -777,16 +781,19 @@ export const getBarNVL = async (date: string): Promise<BarNVLItem[]> => {
 };
 
 export const saveBarNVLItem = async (
-  itemData: Omit<BarNVLItem, 'id' | 'closing_stock' | 'created_at' | 'updated_at'>,
+  itemData: Omit<BarNVLItem, 'id' | 'created_at' | 'updated_at'>,
   id?: string
 ): Promise<BarNVLItem> => {
   const currentUser = getCurrentUser();
-  const closing_stock = Number(itemData.opening_stock) + Number(itemData.in_stock) - Number(itemData.out_stock) - Number(itemData.damaged || 0);
   const now = new Date().toISOString();
+
+  // closing_stock là nhập liệu thủ công từ ngoài vào
+  const closing_stock = Number(itemData.closing_stock) || 0;
 
   let item: BarNVLItem = {
     ...itemData,
     id: id || generateUUID(),
+    transfer_out: Number(itemData.transfer_out) || 0,
     closing_stock,
     updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
     updated_at: now,
@@ -804,7 +811,9 @@ export const saveBarNVLItem = async (
         opening_stock: Number(itemData.opening_stock) || 0,
         in_stock: Number(itemData.in_stock) || 0,
         out_stock: Number(itemData.out_stock) || 0,
+        transfer_out: Number(itemData.transfer_out) || 0,
         damaged: Number(itemData.damaged) || 0,
+        closing_stock,
         notes: itemData.notes || '',
         updated_by_name: currentUser?.full_name || 'Nhân Viên Mèn & Cafe',
         updated_at: now,
@@ -842,7 +851,7 @@ export const saveBarNVLItem = async (
     target_module: 'bar_nvl',
     target_name: item.name,
     inventory_date: item.inventory_date,
-    details: `Tồn Quầy Bar [${item.name}]: Tồn đầu ${item.opening_stock}, Nhập ${item.in_stock}, Xuất ${item.out_stock} -> Tồn cuối ${closing_stock}`,
+    details: `Tồn Quầy Bar [${item.name}]: Tồn đầu ${item.opening_stock}, Nhập ${item.in_stock}, Xuất ${item.out_stock}, Điều chuyển ${item.transfer_out || 0} -> Tồn cuối ${closing_stock}`,
   });
 
   return item;

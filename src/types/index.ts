@@ -48,8 +48,10 @@ export interface BarNVLItem {
   opening_stock: number | string;
   in_stock: number | string;
   out_stock: number | string;
+  transfer_out?: number | string; // Điều chuyển
   damaged?: number | string; // Hư hỏng
-  closing_stock: number | string; // opening_stock + in_stock - out_stock - damaged
+  closing_stock: number | string; // Tồn cuối - nhập liệu thủ công
+  // Đã sử dụng = Tồn đầu + Nhập - Xuất - Điều chuyển - Hư hỏng - Tồn cuối (tính tự động)
   notes?: string;
   updated_by_name?: string;
   created_at?: string;

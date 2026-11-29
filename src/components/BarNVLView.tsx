@@ -1,10 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import { BarNVLItem } from '../types';
 import { Edit3, Trash2, X, Save } from 'lucide-react';
+import { MASTER_BAR_NVL } from '../data/mockSeed';
 
 interface BarNVLViewProps {
   items: BarNVLItem[];
-  onSaveItem: (item: Omit<BarNVLItem, 'id' | 'closing_stock' | 'created_at' | 'updated_at'>, id?: string) => Promise<void>;
+  onSaveItem: (item: Omit<BarNVLItem, 'id' | 'created_at' | 'updated_at'>, id?: string) => Promise<void>;
   onDeleteItem: (id: string) => Promise<void>;
   canDelete: boolean;
   isAdmin: boolean;
@@ -32,7 +33,9 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
   const [openingStock, setOpeningStock] = useState<number>(0);
   const [inStock, setInStock] = useState<number>(0);
   const [outStock, setOutStock] = useState<number>(0);
+  const [transferOut, setTransferOut] = useState<number>(0);
   const [damaged, setDamaged] = useState<number>(0);
+  const [closingStock, setClosingStock] = useState<number>(0);
   const [notes, setNotes] = useState('');
   const [exportTime, setExportTime] = useState(() =>
     new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
@@ -51,10 +54,26 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
     }
   }, [isAddModalOpen]);
 
-  // Group items by category to render with rowSpan matching user's layout
+  // -----------------------------------------------------------------------
+  // Sắp xếp items theo đúng thứ tự danh mục gốc (MASTER_BAR_NVL)
+  // Items không trong danh mục gốc sẽ được xếp cuối cùng
+  // -----------------------------------------------------------------------
+  const sortedItems = useMemo(() => {
+    const masterOrder = MASTER_BAR_NVL.map(m => m.name);
+    return [...items].sort((a, b) => {
+      const idxA = masterOrder.indexOf(a.name);
+      const idxB = masterOrder.indexOf(b.name);
+      if (idxA === -1 && idxB === -1) return a.name.localeCompare(b.name);
+      if (idxA === -1) return 1;
+      if (idxB === -1) return -1;
+      return idxA - idxB;
+    });
+  }, [items]);
+
+  // Group items by category - giữ đúng thứ tự sau khi sắp xếp
   const groupedData = useMemo(() => {
     const map = new Map<string, BarNVLItem[]>();
-    items.forEach(item => {
+    sortedItems.forEach(item => {
       const cat = item.category || 'KHÁC';
       if (!map.has(cat)) {
         map.set(cat, []);
@@ -62,14 +81,19 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
       map.get(cat)!.push(item);
     });
     return Array.from(map.entries());
-  }, [items]);
+  }, [sortedItems]);
 
   // Statistics
-  const totalOpening = items.reduce((acc, i) => acc + (Number(i.opening_stock) || 0), 0);
-  const totalIn = items.reduce((acc, i) => acc + (Number(i.in_stock) || 0), 0);
-  const totalOut = items.reduce((acc, i) => acc + (Number(i.out_stock) || 0), 0);
-  const totalDamaged = items.reduce((acc, i) => acc + (Number(i.damaged) || 0), 0);
-  const totalClosing = items.reduce((acc, i) => acc + (Number(i.closing_stock) || 0), 0);
+  const totalOpening = sortedItems.reduce((acc, i) => acc + (Number(i.opening_stock) || 0), 0);
+  const totalIn = sortedItems.reduce((acc, i) => acc + (Number(i.in_stock) || 0), 0);
+  const totalOut = sortedItems.reduce((acc, i) => acc + (Number(i.out_stock) || 0), 0);
+  const totalTransfer = sortedItems.reduce((acc, i) => acc + (Number(i.transfer_out) || 0), 0);
+  const totalDamaged = sortedItems.reduce((acc, i) => acc + (Number(i.damaged) || 0), 0);
+  const totalClosing = sortedItems.reduce((acc, i) => acc + (Number(i.closing_stock) || 0), 0);
+  const totalUsed = sortedItems.reduce((acc, i) => {
+    const used = Number(i.opening_stock) + Number(i.in_stock) - Number(i.out_stock) - Number(i.transfer_out || 0) - Number(i.damaged || 0) - Number(i.closing_stock);
+    return acc + Math.max(0, used);
+  }, 0);
 
   const handleOpenAdd = () => {
     setEditingItem(null);
@@ -79,7 +103,9 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
     setOpeningStock(0);
     setInStock(0);
     setOutStock(0);
+    setTransferOut(0);
     setDamaged(0);
+    setClosingStock(0);
     setNotes('');
     setModalOpen(true);
   };
@@ -92,7 +118,9 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
     setOpeningStock(Number(item.opening_stock) || 0);
     setInStock(Number(item.in_stock) || 0);
     setOutStock(Number(item.out_stock) || 0);
+    setTransferOut(Number(item.transfer_out) || 0);
     setDamaged(Number(item.damaged) || 0);
+    setClosingStock(Number(item.closing_stock) || 0);
     setNotes(item.notes || '');
     setModalOpen(true);
   };
@@ -109,21 +137,18 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
       return;
     }
 
-    const open = Number(openingStock) || 0;
-    const inS = Number(inStock) || 0;
-    const outS = Number(outStock) || 0;
-    const dam = Number(damaged) || 0;
-
     await onSaveItem(
       {
         inventory_date: inventoryDate,
         category: category.trim() || 'KHÁC',
         name: name.trim(),
         unit: unit.trim() || 'kg',
-        opening_stock: open,
-        in_stock: inS,
-        out_stock: outS,
-        damaged: dam,
+        opening_stock: Number(openingStock) || 0,
+        in_stock: Number(inStock) || 0,
+        out_stock: Number(outStock) || 0,
+        transfer_out: Number(transferOut) || 0,
+        damaged: Number(damaged) || 0,
+        closing_stock: Number(closingStock) || 0,
         notes: notes.trim(),
       },
       editingItem ? editingItem.id : undefined
@@ -132,13 +157,13 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
     handleClose();
   };
 
-  // Inline Fast Editing
+  // Inline Fast Editing - gửi toàn bộ item hiện tại + field được thay đổi
   const handleInlineChange = async (
     item: BarNVLItem,
-    field: 'opening_stock' | 'in_stock' | 'out_stock' | 'damaged' | 'notes',
+    field: 'opening_stock' | 'in_stock' | 'out_stock' | 'transfer_out' | 'damaged' | 'closing_stock' | 'notes',
     value: any
   ) => {
-    const updated = {
+    const updated: Omit<BarNVLItem, 'id' | 'created_at' | 'updated_at'> = {
       inventory_date: item.inventory_date,
       category: item.category,
       name: item.name,
@@ -146,7 +171,9 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
       opening_stock: field === 'opening_stock' ? parseFloat(value) || 0 : Number(item.opening_stock) || 0,
       in_stock: field === 'in_stock' ? parseFloat(value) || 0 : Number(item.in_stock) || 0,
       out_stock: field === 'out_stock' ? parseFloat(value) || 0 : Number(item.out_stock) || 0,
+      transfer_out: field === 'transfer_out' ? parseFloat(value) || 0 : Number(item.transfer_out) || 0,
       damaged: field === 'damaged' ? parseFloat(value) || 0 : Number(item.damaged) || 0,
+      closing_stock: field === 'closing_stock' ? parseFloat(value) || 0 : Number(item.closing_stock) || 0,
       notes: field === 'notes' ? value : item.notes || '',
     };
     await onSaveItem(updated, item.id);
@@ -181,7 +208,7 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
           </span>
         </div>
 
-        {/* Table matching user's exact aesthetic */}
+        {/* Table */}
         <div className="overflow-x-auto touch-pan-x">
           <table className="w-full border-collapse text-xs sm:text-sm text-[#334155]">
             <thead>
@@ -193,8 +220,10 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
                 <th className="border border-[#cbd5e1] py-2 px-2 text-center w-20 font-semibold">Tồn đầu</th>
                 <th className="border border-[#cbd5e1] py-2 px-2 text-center w-20 font-semibold">Nhập hàng</th>
                 <th className="border border-[#cbd5e1] py-2 px-2 text-center w-20 font-semibold">Xuất hàng</th>
+                <th className="border border-[#cbd5e1] py-2 px-2 text-center w-20 font-semibold text-purple-700">Điều chuyển</th>
                 <th className="border border-[#cbd5e1] py-2 px-2 text-center w-20 font-semibold text-rose-700">Hư hỏng</th>
-                <th className="border border-[#cbd5e1] py-2 px-2 text-center w-24 font-semibold text-slate-900">Tồn cuối</th>
+                <th className="border border-[#cbd5e1] py-2 px-2 text-center w-20 font-semibold text-slate-900">Tồn cuối</th>
+                <th className="border border-[#cbd5e1] py-2 px-2 text-center w-24 font-semibold text-emerald-700">Đã sử dụng</th>
                 <th className="border border-[#cbd5e1] py-2 px-2 text-center w-16 font-semibold">Thao tác</th>
               </tr>
             </thead>
@@ -202,7 +231,10 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
               {groupedData.map(([catName, groupItems]) => {
                 return groupItems.map((item, idxInGroup) => {
                   globalIndex++;
-                  const closing = Number(item.closing_stock);
+                  const closing = Number(item.closing_stock) || 0;
+                  const used = Number(item.opening_stock) + Number(item.in_stock)
+                    - Number(item.out_stock) - Number(item.transfer_out || 0)
+                    - Number(item.damaged || 0) - closing;
                   const isFirstInGroup = idxInGroup === 0;
 
                   return (
@@ -215,7 +247,7 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
                         {globalIndex}
                       </td>
 
-                      {/* Nhóm (rowspan for entire group matching user's layout) */}
+                      {/* Nhóm (rowspan for entire group) */}
                       {isFirstInGroup && (
                         <td
                           rowSpan={groupItems.length}
@@ -289,6 +321,24 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
                         />
                       </td>
 
+                      {/* Điều Chuyển (Inline input) */}
+                      <td className="border border-[#cbd5e1] py-0.5 px-1 text-center">
+                        <input
+                          type="number"
+                          step="any"
+                          defaultValue={Number(item.transfer_out) > 0 ? item.transfer_out : ''}
+                          key={`tr-${item.id}-${item.transfer_out}`}
+                          onBlur={e => {
+                            const val = parseFloat(e.target.value) || 0;
+                            if (val !== Number(item.transfer_out || 0)) {
+                              handleInlineChange(item, 'transfer_out', val);
+                            }
+                          }}
+                          className="w-full text-center py-1 px-0.5 text-xs sm:text-sm font-medium text-purple-700 bg-transparent hover:bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-purple-400 rounded"
+                          placeholder="—"
+                        />
+                      </td>
+
                       {/* Hư Hỏng (Inline input) */}
                       <td className="border border-[#cbd5e1] py-0.5 px-1 text-center">
                         <input
@@ -307,9 +357,27 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
                         />
                       </td>
 
-                      {/* Tồn Cuối (Auto calculated) */}
-                      <td className="border border-[#cbd5e1] py-1 px-2 text-center font-bold text-slate-900 bg-slate-50/60">
-                        {closing}
+                      {/* Tồn Cuối - Nhập liệu thủ công */}
+                      <td className="border border-[#cbd5e1] py-0.5 px-1 text-center bg-slate-50/60">
+                        <input
+                          type="number"
+                          step="any"
+                          defaultValue={closing}
+                          key={`cl-${item.id}-${item.closing_stock}`}
+                          onBlur={e => {
+                            const val = parseFloat(e.target.value) || 0;
+                            if (val !== closing) {
+                              handleInlineChange(item, 'closing_stock', val);
+                            }
+                          }}
+                          className="w-full text-center py-1 px-0.5 text-xs sm:text-sm font-bold text-slate-900 bg-transparent hover:bg-white focus:bg-white focus:outline-none focus:ring-1 focus:ring-slate-400 rounded"
+                          placeholder="0"
+                        />
+                      </td>
+
+                      {/* Đã Sử Dụng (Tự động tính) */}
+                      <td className="border border-[#cbd5e1] py-1 px-2 text-center font-semibold text-emerald-700 bg-emerald-50/40">
+                        {used >= 0 ? used.toFixed(used % 1 === 0 ? 0 : 2) : <span className="text-rose-500">{used.toFixed(2)}</span>}
                       </td>
 
                       {/* Thao tác */}
@@ -358,11 +426,17 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
                 <td className="border border-[#cbd5e1] py-2 px-1 text-center text-rose-700 font-bold">
                   {totalOut}
                 </td>
+                <td className="border border-[#cbd5e1] py-2 px-1 text-center text-purple-700 font-bold">
+                  {totalTransfer}
+                </td>
                 <td className="border border-[#cbd5e1] py-2 px-1 text-center text-amber-700 font-bold">
                   {totalDamaged}
                 </td>
                 <td className="border border-[#cbd5e1] py-2 px-2 text-center font-black text-slate-900 bg-slate-100">
                   {totalClosing}
+                </td>
+                <td className="border border-[#cbd5e1] py-2 px-2 text-center font-black text-emerald-700 bg-emerald-50">
+                  {totalUsed.toFixed(totalUsed % 1 === 0 ? 0 : 2)}
                 </td>
                 <td className="border border-[#cbd5e1]"></td>
               </tr>
@@ -429,61 +503,55 @@ export const BarNVLView: React.FC<BarNVLViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-4 gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1 text-center">
-                    Tồn Đầu
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={openingStock}
-                    onChange={e => setOpeningStock(parseFloat(e.target.value) || 0)}
-                    className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-medium"
-                  />
+              {/* Số lượng: 2 hàng x 3 cột */}
+              <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 space-y-2">
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1 text-center">Tồn Đầu</label>
+                    <input type="number" step="any" value={openingStock}
+                      onChange={e => setOpeningStock(parseFloat(e.target.value) || 0)}
+                      className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-medium" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-blue-700 mb-1 text-center">Nhập</label>
+                    <input type="number" step="any" value={inStock}
+                      onChange={e => setInStock(parseFloat(e.target.value) || 0)}
+                      className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-medium text-blue-700" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-rose-700 mb-1 text-center">Xuất</label>
+                    <input type="number" step="any" value={outStock}
+                      onChange={e => setOutStock(parseFloat(e.target.value) || 0)}
+                      className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-medium text-rose-700" />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-blue-700 mb-1 text-center">
-                    Nhập
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={inStock}
-                    onChange={e => setInStock(parseFloat(e.target.value) || 0)}
-                    className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-medium text-blue-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-rose-700 mb-1 text-center">
-                    Xuất
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={outStock}
-                    onChange={e => setOutStock(parseFloat(e.target.value) || 0)}
-                    className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-medium text-rose-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-amber-700 mb-1 text-center">
-                    Hỏng
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={damaged}
-                    onChange={e => setDamaged(parseFloat(e.target.value) || 0)}
-                    className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-medium text-amber-700"
-                  />
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-purple-700 mb-1 text-center">Điều chuyển</label>
+                    <input type="number" step="any" value={transferOut}
+                      onChange={e => setTransferOut(parseFloat(e.target.value) || 0)}
+                      className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-medium text-purple-700" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-amber-700 mb-1 text-center">Hỏng</label>
+                    <input type="number" step="any" value={damaged}
+                      onChange={e => setDamaged(parseFloat(e.target.value) || 0)}
+                      className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-medium text-amber-700" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-800 mb-1 text-center">Tồn Cuối</label>
+                    <input type="number" step="any" value={closingStock}
+                      onChange={e => setClosingStock(parseFloat(e.target.value) || 0)}
+                      className="w-full px-1.5 py-1 text-center bg-white border border-slate-200 rounded font-bold text-slate-900" />
+                  </div>
                 </div>
               </div>
 
-              <div className="p-2.5 bg-slate-100 rounded-lg flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-700">Tồn Cuối Tự Động:</span>
-                <span className="font-bold text-sm text-slate-900">
-                  {openingStock + inStock - outStock - damaged} {unit}
+              {/* Đã sử dụng (auto-tính) */}
+              <div className="p-2.5 bg-emerald-50 rounded-lg flex items-center justify-between text-xs border border-emerald-200">
+                <span className="font-semibold text-emerald-800">Đã Sử Dụng (tự tính):</span>
+                <span className="font-bold text-sm text-emerald-900">
+                  {openingStock + inStock - outStock - transferOut - damaged - closingStock} {unit}
                 </span>
               </div>
 
